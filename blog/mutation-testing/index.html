@@ -97,28 +97,21 @@ pnpm exec mutator --since main</code></pre></figure>
 
         <h2>Speed</h2>
         <p>The repository compares mutator with StrykerJS 10 on five TypeScript libraries that use Vitest. The numbers below are average seconds over two runs, measured by mizchi on an M5 with Node.js 24.</p>
-        <table>
-          <thead><tr><th>Project</th><th>mutator, first run</th><th>StrykerJS, first run</th><th>mutator after a change, <code>--since</code></th><th>StrykerJS after a change, <code>--incremental</code></th></tr></thead>
-          <tbody>
-            <tr><td>defu</td><td>2.0</td><td>7.3</td><td>0.63</td><td>2.5</td></tr>
-            <tr><td>scule</td><td>2.9</td><td>6.5</td><td>0.68</td><td>2.1</td></tr>
-            <tr><td>cookie-es</td><td>12.2</td><td>16.7</td><td>0.71</td><td>2.6</td></tr>
-            <tr><td>pathe</td><td>16.8</td><td>15.2</td><td>1.0</td><td>4.3</td></tr>
-            <tr><td>ufo</td><td>23.6</td><td>25.9</td><td>1.1</td><td>3.5</td></tr>
-          </tbody>
-        </table>
+        <figure class="code-block"><figcaption>seconds, average of two runs</figcaption><pre tabindex="0" aria-label="Benchmark times in seconds"><code>project     mutator   StrykerJS   mutator --since   StrykerJS --incremental
+defu           2.0        7.3              0.63                      2.5
+scule          2.9        6.5              0.68                      2.1
+cookie-es     12.2       16.7              0.71                      2.6
+pathe         16.8       15.2              1.0                       4.3
+ufo           23.6       25.9              1.1                       3.5</code></pre></figure>
         <p>After a one-line edit, the diff run came back in about a second. The first run was not always faster: on pathe, StrykerJS was ahead. The clearer difference is the wait after a change. The comparison is not the same workload, though. <code>--since</code> limits the result to the diff, while StrykerJS <code>--incremental</code> keeps the full result and reruns less. The sets of mutants also differ.</p>
 
         <h2>Filling the holes</h2>
         <p>mutator groups undetected mutants by where the tests stopped:</p>
-        <table>
-          <thead><tr><th>Group</th><th>What the tests did</th><th>What to check</th></tr></thead>
-          <tbody>
-            <tr><td>not reached</td><td>No test executed that spot</td><td>Add a test case</td></tr>
-            <tr><td>not infected</td><td>A test ran it, but no input made the change affect the value</td><td>Add a boundary or another input</td></tr>
-            <tr><td>not detected</td><td>A test ran the changed code, and nothing failed</td><td>Check the assertion, or the specification</td></tr>
-          </tbody>
-        </table>
+        <ul>
+          <li><strong>Not reached.</strong> No test executed that spot. Add a test case.</li>
+          <li><strong>Not infected.</strong> A test ran it, but no input made the change affect the value. Add a boundary or another input.</li>
+          <li><strong>Not detected.</strong> A test ran the changed code, and nothing failed. Check the assertion, or the specification.</li>
+        </ul>
         <p>HTML and JSON reports are available, and they follow the mutation-testing-elements format. The default output directory is <code>.mutator/report/</code>.</p>
         <figure class="code-block"><figcaption>reports</figcaption><pre tabindex="0" aria-label="Write text, HTML, and JSON reports"><code>pnpm exec mutator --since main --reporter text --reporter html --reporter json</code></pre></figure>
         <p>If a coding agent is going to strengthen the tests, <code>--reporter agent</code> writes the undetected mutants, their functions, the related tests, and the kind of hole as JSON. After adding a test, <code>--only</code> can rerun one mutant.</p>
