@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A walkthrough of mutation testing, following mizchi's introduction to mutator, with examples and a look at how Google made mutation testing practical during code review.">
+  <meta name="theme-color" content="#141e1a">
+  <meta property="og:title" content="Mutation testing: checking the tests | Álvaro Borrás">
+  <meta property="og:description" content="Coverage says a line ran. Mutation testing asks whether a test would notice if that line were wrong.">
+  <meta property="og:type" content="article">
+  <title>Mutation testing: checking the tests | Álvaro Borrás</title>
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+  <script src="../../script.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="top"><div class="wrap top-inner"><a class="brand" href="../../">ÁLVARO BORRÁS <span class="muted">~/blog</span></a><nav aria-label="Main navigation"><a href="../../#projects">~/projects</a><a href="../../#blog">~/blog</a><a href="../../#contact">~/contact</a></nav><button id="theme" type="button" aria-label="Use light theme" aria-pressed="false" hidden>◐ <span>Light theme</span></button></div></header>
+  <main id="main" class="post wrap">
+    <article aria-labelledby="post-title">
+      <header class="post-heading"><a class="dir muted" href="../../#blog">← ~/blog</a><h1 id="post-title">Mutation testing: checking the tests</h1><p class="mono muted">Álvaro Borrás · <time datetime="2026-12-29">December 29, 2026</time></p></header>
+      <div class="post-body">
+        <p>Coding agents have made it easy to raise coverage by writing a lot of tests. The harder question is whether those tests would fail if the code were slightly wrong. That is the question mutation testing asks. I found <a href="https://github.com/mizchi/mutator">mizchi/mutator</a>, a mutation testing tool built around Vitest, and mizchi's <a href="https://zenn.dev/mizchi/articles/introduce-mutator">introduction</a> is the clearest explanation I have read. This post follows that introduction closely, then steps back to explain mutation testing more fully, and looks at Google's paper on making it practical during code review.</p>
+
+        <h2>Mutation testing measures the tests, not the implementation</h2>
+        <p>Mutation testing deliberately changes the implementation and checks whether the tests notice. It is not a test of the implementation. It is a test of the tests.</p>
+        <p>The starting point is simple. If you can rewrite the implementation and no test fails, that test is probably not doing much. A good test fails when a bug is planted on purpose. Each deliberately changed copy of the implementation is called a mutant.</p>
+        <p>Take this function:</p>
+        <figure class="code-block"><figcaption>src/is-adult.ts</figcaption><pre tabindex="0" aria-label="isAdult implementation"><code data-language="typescript">export function isAdult(age: number): boolean {
+  return age &gt;= 18;
+}</code></pre></figure>
+        <p>And these tests:</p>
+        <figure class="code-block"><figcaption>src/is-adult.test.ts</figcaption><pre tabindex="0" aria-label="Tests for isAdult"><code data-language="typescript">import { expect, test } from 'vitest';
+import { isAdult } from './is-adult';
+
+test('under 18 is not an adult', () =&gt; {
+  expect(isAdult(17)).toBe(false);
+});
+
+test('over 18 is an adult', () =&gt; {
+  expect(isAdult(19)).toBe(true);
+});</code></pre></figure>
+        <p>Both tests pass, and the return statement is executed, so coverage looks fine. Now change the implementation:</p>
+        <figure class="code-block"><figcaption>a mutant</figcaption><pre tabindex="0" aria-label="Mutant changing greater-or-equal to greater-than"><code data-language="diff">-  return age &gt;= 18;
++  return age &gt; 18;</code></pre></figure>
+        <p>The tests still pass. Neither of them uses the age of exactly 18, so the boundary is missing. Coverage tells you which code ran. Mutation testing tells you which changes to that code the tests would miss. Running a line and checking its result are not the same thing.</p>
+
+        <h2>A short history, and the basic loop</h2>
+        <p>The idea is old. Richard Lipton proposed fault insertion as a way to judge tests in the 1970s, and Richard DeMillo, Lipton, and Frederick Sayward developed it into mutation analysis. For decades it stayed mostly a research technique, because generating many mutants and rerunning the suite for each one is expensive, and because many surviving mutants are not worth a developer's time.</p>
+        <p>A mutation testing tool automates four steps:</p>
+        <ol>
+          <li><strong>Generate.</strong> Apply mutation operators, small rewrite rules such as replacing <code>&gt;=</code> with <code>&gt;</code>, <code>+</code> with <code>-</code>, or deleting a statement.</li>
+          <li><strong>Run.</strong> Execute the tests against each mutant. Faster tools run only the tests that cover the mutated code.</li>
+          <li><strong>Record.</strong> The mutant is killed if at least one test fails, and it survives if every test passes.</li>
+          <li><strong>Report.</strong> Show the mutation score, the share of mutants that were killed, and the mutants that survived.</li>
+        </ol>
+        <p>The mutation score is useful as a list of work, not as a target. Some mutants cannot be killed by any test, because no input makes the changed program behave differently. Those are equivalent mutants.</p>
+
+        <h2>More examples</h2>
+        <p>The adult check is a boundary mutant. A few other common operators show different kinds of holes.</p>
+        <p><strong>A deleted statement.</strong> Suppose a function appends a result to a buffer and returns it, and the tests call the function but never assert on the buffer. Deleting the append leaves every test green. The line was covered, and nothing checked its effect.</p>
+        <figure class="code-block"><figcaption>statement deletion</figcaption><pre tabindex="0" aria-label="Mutant that deletes a statement"><code data-language="diff">  function save(buf, value) {
+-   buf.push(value);
+    return buf;
+  }</code></pre></figure>
+        <p><strong>A changed return value.</strong> A function that counts matching items can be mutated to always return 1. If the tests only check that the result is a number, or never call it with more than one match, the mutant survives.</p>
+        <p><strong>A weakened condition.</strong> A rule that rejects a maximum below a minimum can be removed entirely. If the tests cover the maximum and the minimum separately, but never the case where they are reversed, the rule can disappear without a failure.</p>
+        <p>In a <a href="https://zenn.dev/h_aso/articles/mutation-test-mutator-trial">trial of mutator on a real product</a>, about 1,300 lines of domain logic, the score started at 85.6%. The run found no bugs in the implementation. It found seven rules that were written correctly, but that no test would have caught if they broke. Examples included a deadline compared with <code>&lt;=</code>, which could become <code>&lt;</code> without a failing test, and a count that could always return 1. After tests were added for those seven rules, the score was 88.8%. Many other survivors were error-message text or equivalent mutants, so each survivor still had to be read.</p>
+
+        <h2>Trying mutator</h2>
+        <p>mutator reads the existing Vitest configuration. By default it looks at JavaScript and TypeScript under <code>src/</code>, and it stores results in <code>.mutator/snapshot.json</code> so later runs can reuse them. It needs Node.js 24 or later.</p>
+        <figure class="code-block"><figcaption>install and run</figcaption><pre tabindex="0" aria-label="Install and run mutator"><code>pnpm add -D @mizchi/mutator
+pnpm exec mutator</code></pre></figure>
+        <p>On the adult example, the surviving mutant is reported as not infected: the tests run the comparison, but never with a value that the change affects.</p>
+        <figure class="code-block"><figcaption>report excerpt</figcaption><pre tabindex="0" aria-label="Mutator report excerpt"><code>Killed 6 · Survived 1 (1 not infected)
+
+not infected - tests run it, but never with a value it changes:
+  src/is-adult.ts:2:10  Survived   age &gt;= 18 -&gt; age &gt; 18</code></pre></figure>
+        <p>Killed means a test detected the change. Survived means none did. Adding the boundary fixes this one:</p>
+        <figure class="code-block"><figcaption>the missing boundary</figcaption><pre tabindex="0" aria-label="Boundary test for age 18"><code data-language="typescript">test('exactly 18 is an adult', () =&gt; {
+  expect(isAdult(18)).toBe(true);
+});</code></pre></figure>
+        <p>Running mutator again kills all seven mutants in that example. The new test is what detects the boundary change.</p>
+
+        <h2>Running it on the diff</h2>
+        <p>Mutation testing repeats the tests once per mutant, so a full run gets painful as the project grows. For day-to-day work, mutator can stay inside the change.</p>
+        <figure class="code-block"><figcaption>diff runs</figcaption><pre tabindex="0" aria-label="Run mutator on changes since HEAD or main"><code># working changes since the last commit
+pnpm exec mutator --since HEAD
+
+# changes since the main branch
+pnpm exec mutator --since main</code></pre></figure>
+        <p><code>--since main</code> uses the diff from the merge base of main and HEAD to the current working tree, so it includes committed branch changes and uncommitted edits. By default it selects mutants on nodes that overlap the changed lines. <code>--scope scope</code> widens that to the whole changed function.</p>
+        <p>The report, the score, and the failure decision are limited to the diff. You do not have to take on every old survivor in the project while checking the change in front of you. For a pull request:</p>
+        <figure class="code-block"><figcaption>fail if a mutant in the diff survives</figcaption><pre tabindex="0" aria-label="Fail the run when a survived mutant remains in the diff"><code>pnpm exec mutator --since origin/main --fail-on-survived</code></pre></figure>
+        <p>If a survived mutant remains in the diff, the command exits with status 2. <code>origin/main</code> has to be fetched locally first.</p>
+        <p>A diff run is intentionally narrow. If a change only weakens a test assertion, a mutant in unchanged implementation can start surviving, and the usual diff run will not see it. There are exceptions, such as a deleted test that used to kill a mutant, but the intended setup is to combine diff runs with an occasional full run.</p>
+
+        <h2>Speed</h2>
+        <p>The repository compares mutator with StrykerJS 10 on five TypeScript libraries that use Vitest. The numbers below are average seconds over two runs, measured by mizchi on an M5 with Node.js 24.</p>
+        <table>
+          <thead><tr><th>Project</th><th>mutator, first run</th><th>StrykerJS, first run</th><th>mutator after a change, <code>--since</code></th><th>StrykerJS after a change, <code>--incremental</code></th></tr></thead>
+          <tbody>
+            <tr><td>defu</td><td>2.0</td><td>7.3</td><td>0.63</td><td>2.5</td></tr>
+            <tr><td>scule</td><td>2.9</td><td>6.5</td><td>0.68</td><td>2.1</td></tr>
+            <tr><td>cookie-es</td><td>12.2</td><td>16.7</td><td>0.71</td><td>2.6</td></tr>
+            <tr><td>pathe</td><td>16.8</td><td>15.2</td><td>1.0</td><td>4.3</td></tr>
+            <tr><td>ufo</td><td>23.6</td><td>25.9</td><td>1.1</td><td>3.5</td></tr>
+          </tbody>
+        </table>
+        <p>After a one-line edit, the diff run came back in about a second. The first run was not always faster: on pathe, StrykerJS was ahead. The clearer difference is the wait after a change. The comparison is not the same workload, though. <code>--since</code> limits the result to the diff, while StrykerJS <code>--incremental</code> keeps the full result and reruns less. The sets of mutants also differ.</p>
+
+        <h2>Filling the holes</h2>
+        <p>mutator groups undetected mutants by where the tests stopped:</p>
+        <table>
+          <thead><tr><th>Group</th><th>What the tests did</th><th>What to check</th></tr></thead>
+          <tbody>
+            <tr><td>not reached</td><td>No test executed that spot</td><td>Add a test case</td></tr>
+            <tr><td>not infected</td><td>A test ran it, but no input made the change affect the value</td><td>Add a boundary or another input</td></tr>
+            <tr><td>not detected</td><td>A test ran the changed code, and nothing failed</td><td>Check the assertion, or the specification</td></tr>
+          </tbody>
+        </table>
+        <p>HTML and JSON reports are available, and they follow the mutation-testing-elements format. The default output directory is <code>.mutator/report/</code>.</p>
+        <figure class="code-block"><figcaption>reports</figcaption><pre tabindex="0" aria-label="Write text, HTML, and JSON reports"><code>pnpm exec mutator --since main --reporter text --reporter html --reporter json</code></pre></figure>
+        <p>If a coding agent is going to strengthen the tests, <code>--reporter agent</code> writes the undetected mutants, their functions, the related tests, and the kind of hole as JSON. After adding a test, <code>--only</code> can rerun one mutant.</p>
+        <figure class="code-block"><figcaption>report for an agent</figcaption><pre tabindex="0" aria-label="Write an agent report"><code>pnpm exec mutator --since main --reporter agent</code></pre></figure>
+        <p>Not every survivor is a missing test. An equivalent mutant does not change observable behavior for any input. Those can be recorded, with a reason, using <code>mutator accept</code>. Before adding a test just to raise the score, it is worth asking whether the change is observable under the specification.</p>
+
+        <h2>What Google learned at scale</h2>
+        <p><a href="https://research.google/pubs/practical-mutation-testing-at-scale-a-view-from-google/">Practical Mutation Testing at Scale: A view from Google</a>, by Petrović, Ivanković, Fraser, and Just, describes why the textbook approach did not fit Google, and what did.</p>
+        <p>Google's codebase was about two billion lines, with more than 500 million test executions a day. Mutating all of that would create far too many mutants. Showing every undetected mutant would not be actionable either, because judging one mutant takes several minutes. There was a second problem: even after sampling, developers initially classified 85% of reported mutants as unproductive. An unproductive mutant is either equivalent, or detectable only by a test that would not improve the suite. Changing the initial capacity of a collection, from 64 to 16, is the paper's example. A test could assert on capacity, but that test would lock in an implementation detail and become brittle.</p>
+        <p>The approach that scaled has three parts:</p>
+        <ol>
+          <li>Run mutation testing incrementally, on changed code during code review, not on the whole codebase.</li>
+          <li>Filter mutants that are likely to be irrelevant, and limit how many mutants appear per line and per review.</li>
+          <li>Select mutants using the historical performance of mutation operators, so the ones shown are more likely to be useful.</li>
+        </ol>
+        <p>The system was used by more than 24,000 developers on more than 1,000 projects. The paper reports orders of magnitude fewer mutants, and says the filtering and selection made the remaining mutants more useful. Feedback from more than 20,000 developers, over six years, was used to build suppression heuristics that raised the share of productive mutants from 15% to 89%.</p>
+        <p>That is close to the workflow mutator is tuned for. The interesting moment is a change under review, not a periodic score for the whole repository. A few relevant survivors on the diff are something a person can read. A full inventory of survivors usually is not.</p>
+
+        <h2>Why mutator exists</h2>
+        <p>mizchi first tried to improve StrykerJS with patches. While reading that implementation, he wanted to try a model that transforms modules in memory under Vitest, and the performance work became a separate tool. Mutant generation and execution do not depend on StrykerJS. StrykerJS also has Vitest support and incremental runs. The reason for mutator was to put Vitest first and to make running mutation testing on each change practical.</p>
+        <p>The goal is to ask, when the code changes, whether the tests would miss that change. A good first command is <code>pnpm exec mutator --since main</code>, on the diff you are working on now.</p>
+
+        <h2>Further reading</h2>
+        <ul>
+          <li><a href="https://github.com/mizchi/mutator">mizchi/mutator</a></li>
+          <li><a href="https://zenn.dev/mizchi/articles/introduce-mutator">Introducing mutation testing for Vitest with @mizchi/mutator</a>, by mizchi, in Japanese</li>
+          <li><a href="https://github.com/mizchi/mutator/blob/main/docs/coverage-and-mutation.md">Code coverage and mutation testing</a>, from the mutator repository</li>
+          <li><a href="https://zenn.dev/h_aso/articles/mutation-test-mutator-trial">Running mutator on a real product</a>, by H.Aso, in Japanese</li>
+          <li><a href="https://research.google/pubs/practical-mutation-testing-at-scale-a-view-from-google/">Practical Mutation Testing at Scale: A view from Google</a></li>
+          <li><a href="https://stryker-mutator.io/">Stryker</a>, the established mutation testing tool for JavaScript and TypeScript</li>
+        </ul>
+      </div>
+    </article>
+    <a class="post-back dir" href="../../#blog">← All blog entries</a>
+  </main>
+  <footer><div class="wrap"><span>© 2026 Álvaro Borrás</span><span>Madrid, Spain · plain HTML & CSS</span><a href="#main">back to top ↑</a></div></footer>
+</body>
+</html>
